@@ -47,7 +47,7 @@ function lensPath(ctx, w, h) {
 
 function drawAviators(ctx, f) {
   const ed = f.eyeDist;
-  const lw = ed * 0.92, lh = ed * 0.78;
+  const lw = ed * 0.80, lh = ed * 0.68;
   const armW = ed * 0.085;
 
   // arms back to the temples, drawn first so the lenses sit on top
@@ -107,10 +107,10 @@ function drawAviators(ctx, f) {
 }
 
 function drawMustache(ctx, f) {
-  const w = f.mouthW * 1.22;
-  const h = f.mouthW * 0.42;
+  const w = f.mouthW * 1.40;
+  const h = f.mouthW * 0.46;
   const cx = f.mouthMid.x;
-  const cy = (f.nose.y * 0.40 + f.mt.y * 0.60) + f.mouthW * 0.02;
+  const cy = f.mt.y - f.mouthW * 0.20;
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -180,9 +180,11 @@ function drawRoundGlasses(ctx, f) {
 function drawCap(ctx, f) {
   const fw = f.faceW;
   const cx = (f.tl.x + f.tr.x) / 2;
-  const baseY = f.forehead.y + fw * 0.16;
-  const w = fw * 1.18;
-  const h = fw * 0.62;
+  const eyeY = (f.a.y + f.b.y) / 2;
+  const w = fw * 1.20;
+  const crownH = fw * 0.62;
+  const brimH = fw * 0.13;
+  const baseY = eyeY - fw * 0.30 - brimH;   // dome base line, brim hangs below it
 
   ctx.save();
   ctx.translate(cx, baseY);
@@ -191,10 +193,10 @@ function drawCap(ctx, f) {
   // crown
   ctx.beginPath();
   ctx.moveTo(-w / 2, 0);
-  ctx.bezierCurveTo(-w * 0.46, -h * 0.95, w * 0.46, -h * 0.95, w / 2, 0);
-  ctx.quadraticCurveTo(0, h * 0.14, -w / 2, 0);
+  ctx.bezierCurveTo(-w * 0.46, -crownH * 0.98, w * 0.46, -crownH * 0.98, w / 2, 0);
+  ctx.quadraticCurveTo(0, brimH * 0.30, -w / 2, 0);
   ctx.closePath();
-  const cg = ctx.createLinearGradient(0, -h, 0, 0);
+  const cg = ctx.createLinearGradient(0, -crownH, 0, 0);
   cg.addColorStop(0, '#232b3d');
   cg.addColorStop(0.6, '#161c2a');
   cg.addColorStop(1, '#0e131d');
@@ -211,32 +213,32 @@ function drawCap(ctx, f) {
   ctx.font = `700 ${Math.round(fw * 0.30)}px "Arial Black", Arial, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('NY', 0, -h * 0.42);
+  ctx.fillText('NY', 0, -crownH * 0.46);
   ctx.restore();
 
   // brim
   ctx.beginPath();
-  ctx.moveTo(-w * 0.50, -h * 0.02);
-  ctx.bezierCurveTo(-w * 0.34, h * 0.40, w * 0.34, h * 0.40, w * 0.50, -h * 0.02);
-  ctx.bezierCurveTo(w * 0.30, h * 0.20, -w * 0.30, h * 0.20, -w * 0.50, -h * 0.02);
+  ctx.moveTo(-w * 0.52, 0);
+  ctx.bezierCurveTo(-w * 0.34, brimH * 1.45, w * 0.34, brimH * 1.45, w * 0.52, 0);
+  ctx.bezierCurveTo(w * 0.30, brimH * 0.55, -w * 0.30, brimH * 0.55, -w * 0.52, 0);
   ctx.closePath();
-  const bg = ctx.createLinearGradient(0, 0, 0, h * 0.4);
+  const bg = ctx.createLinearGradient(0, 0, 0, brimH);
   bg.addColorStop(0, '#0b0f16');
   bg.addColorStop(1, '#1b2230');
   ctx.fillStyle = bg;
   ctx.fill();
 
-  // subtle sheen on the crown
+  // sheen on the crown
   ctx.beginPath();
   ctx.moveTo(-w / 2, 0);
-  ctx.bezierCurveTo(-w * 0.46, -h * 0.95, w * 0.46, -h * 0.95, w / 2, 0);
-  ctx.quadraticCurveTo(0, h * 0.14, -w / 2, 0);
+  ctx.bezierCurveTo(-w * 0.46, -crownH * 0.98, w * 0.46, -crownH * 0.98, w / 2, 0);
+  ctx.quadraticCurveTo(0, brimH * 0.30, -w / 2, 0);
   ctx.closePath();
   ctx.clip();
   ctx.globalAlpha = 0.10;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.ellipse(-w * 0.16, -h * 0.55, w * 0.26, h * 0.30, -0.4, 0, Math.PI * 2);
+  ctx.ellipse(-w * 0.16, -crownH * 0.55, w * 0.26, crownH * 0.30, -0.4, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }

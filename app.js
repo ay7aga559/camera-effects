@@ -1,10 +1,10 @@
-import {applyMagnify} from './warp.js?v=20261217d';
-import {drawOverlay} from './effects.js?v=20261217d';
-import {Tracker} from './face.js?v=20261217d';
-import {VoiceChain} from './voice.js?v=20261217d';
+import {applyMagnify} from './warp.js?v=20261217e';
+import {drawOverlay} from './effects.js?v=20261217e';
+import {Tracker} from './face.js?v=20261217e';
+import {VoiceChain} from './voice.js?v=20261217e';
 
 const OUT_W = 720;
-const BUILD = '20261217d';
+const BUILD = '20261217e';
 
 const EFFECTS = [
   {
@@ -228,7 +228,8 @@ export class CameraApp {
   }
 
   deviceLine(extra) {
-    return `v${BUILD} · WebGL: ${this.webgl || 'لا'} · التتبع: ${extra || this.trackerState || 'لسه'}`;
+    const d = this.videoDims ? ` · ${this.videoDims}` : '';
+    return `v${BUILD} · WebGL: ${this.webgl || 'لا'} · التتبع: ${extra || this.trackerState || 'لسه'}${d}`;
   }
 
   setDeviceInfo() {
@@ -481,6 +482,12 @@ export class CameraApp {
       }
       this.detCtx.drawImage(v, 0, 0, dw2, dh2);
       if (this.tracker.send(dc, ts)) this._lastSend = ts;
+    }
+
+    const dims = `${vw}x${vh}/${this.out.width}x${this.out.height}`;
+    if (dims !== this.videoDims) {
+      this.videoDims = dims;
+      this.setDeviceInfo();
     }
 
     const m = this.tracker ? this.tracker.latest : null;

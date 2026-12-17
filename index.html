@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b0b10">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>كاميرا</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+  :root{
+    --bg:#0b0b10;
+    --fg:#f5f2ff;
+    --accent:#8b5cf6;
+    --accent2:#c4b5fd;
+    --rec:#ff3b5c;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--fg);
+    font-family:"Segoe UI",system-ui,-apple-system,"Noto Naskh Arabic","Noto Sans Arabic",sans-serif;
+    overflow:hidden;overscroll-behavior:none}
+  #stage{position:fixed;inset:0;background:#000;overflow:hidden}
+  #out{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+  video#src{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-10px;top:-10px}
+
+  /* top bar */
+  #topbar{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;
+    padding:calc(env(safe-area-inset-top,0px) + 12px) 14px 10px;z-index:5;
+    background:linear-gradient(to bottom,rgba(0,0,0,.55),rgba(0,0,0,0))}
+  .iconbtn{width:44px;height:44px;border-radius:50%;border:0;background:rgba(20,20,28,.55);
+    color:#fff;font-size:19px;display:grid;place-items:center;backdrop-filter:blur(8px);
+    transition:background .15s, transform .1s}
+  .iconbtn:active{transform:scale(.94)}
+  .iconbtn.on{background:var(--accent);color:#fff}
+  #timer{margin-inline-start:auto;font-variant-numeric:tabular-nums;font-size:15px;font-weight:600;
+    background:rgba(20,20,28,.55);padding:8px 12px;border-radius:999px;display:none;align-items:center;gap:7px}
+  #timer.show{display:flex}
+  #timer .dot{width:9px;height:9px;border-radius:50%;background:var(--rec);animation:pulse 1s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+
+  /* hint */
+  #hint{position:fixed;left:50%;top:44%;transform:translate(-50%,-50%);z-index:4;
+    background:rgba(12,12,18,.72);padding:12px 18px;border-radius:14px;font-size:14px;
+    text-align:center;line-height:1.7;max-width:78vw;backdrop-filter:blur(6px);display:none}
+  #hint.show{display:block}
+
+  /* bottom panel */
+  #bottom{position:fixed;left:0;right:0;bottom:0;z-index:5;padding:14px 0 calc(env(safe-area-inset-bottom,0px) + 14px);
+    background:linear-gradient(to top,rgba(0,0,0,.82),rgba(0,0,0,.35) 60%,rgba(0,0,0,0))}
+  .row{display:flex;gap:10px;overflow-x:auto;overflow-y:hidden;padding:2px 14px 10px;
+    scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .row::-webkit-scrollbar{display:none}
+  .pill{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px;
+    min-width:74px;padding:8px 10px;border-radius:16px;border:1.5px solid rgba(255,255,255,.14);
+    background:rgba(255,255,255,.06);color:#e9e4ff;font-size:11.5px;line-height:1.2;
+    font-family:inherit;transition:all .15s}
+  .pill svg{width:26px;height:26px;display:block}
+  .pill:active{transform:scale(.95)}
+  .pill.sel{border-color:var(--accent);background:rgba(139,92,246,.28);color:#fff;
+    box-shadow:0 0 0 1px rgba(139,92,246,.5) inset}
+
+  #controls{display:flex;align-items:center;justify-content:center;gap:34px;padding-top:6px}
+  #rec{width:74px;height:74px;border-radius:50%;border:0;background:transparent;padding:0;
+    position:relative;display:grid;place-items:center}
+  #rec .ring{position:absolute;inset:0;border-radius:50%;border:4px solid rgba(255,255,255,.9)}
+  #rec .core{width:56px;height:56px;border-radius:50%;background:var(--rec);transition:all .18s}
+  #rec.rec .core{width:30px;height:30px;border-radius:8px}
+  #rec:active .core{transform:scale(.92)}
+  #lastbtn{position:absolute;inset-inline-start:24px;bottom:26px}
+
+  /* slider */
+  #voiceOpts{display:none;padding:0 20px 10px;align-items:center;gap:12px}
+  #voiceOpts.show{display:flex}
+  #voiceOpts label{font-size:12px;color:#c9c2e6;white-space:nowrap}
+  input[type=range]{flex:1;-webkit-appearance:none;height:26px;background:transparent;direction:ltr}
+  input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:3px;background:rgba(255,255,255,.22)}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;
+    background:var(--accent2);margin-top:-9px;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+
+  /* gate */
+  #gate{position:fixed;inset:0;z-index:20;background:radial-gradient(circle at 50% 35%,#1b1630,#08070d 70%);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;padding:28px;text-align:center}
+  #gate.hidden{display:none}
+  #gate h1{font-size:23px;margin:0;font-weight:700;letter-spacing:.2px}
+  #gate p{margin:0;font-size:14px;color:#b9b1d6;line-height:1.8;max-width:300px}
+  #start{padding:15px 42px;border-radius:999px;border:0;font-size:17px;font-weight:700;font-family:inherit;
+    background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;box-shadow:0 10px 30px rgba(109,40,217,.45)}
+  #start:active{transform:scale(.97)}
+  #gateErr{font-size:13px;color:#ffb4b4;max-width:300px;line-height:1.7;min-height:18px}
+
+  /* result */
+  #result{position:fixed;inset:0;z-index:30;background:#08070d;display:none;
+    flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px}
+  #result.show{display:flex}
+  #result video{max-width:100%;max-height:64vh;border-radius:16px;background:#000}
+  #result .actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+  #result button, #result a{font-family:inherit;font-size:15px;font-weight:600;padding:13px 22px;border-radius:999px;
+    border:1.5px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;text-decoration:none;display:inline-block}
+  #result .primary{background:var(--accent);border-color:var(--accent)}
+  #toast{position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:40;
+    background:rgba(20,20,28,.92);padding:10px 16px;border-radius:12px;font-size:13px;display:none;max-width:80vw;text-align:center}
+  #toast.show{display:block}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="out" width="720" height="1280"></canvas>
+</div>
+<video id="src" playsinline muted autoplay></video>
+
+<div id="topbar">
+  <button class="iconbtn" id="flip" title="بدّل الكاميرا" aria-label="بدّل الكاميرا">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-13.7 5.7L4 15.5"/><path d="M4 12a8 8 0 0 1 13.7-5.7L20 8.5"/><path d="M4 20v-4.5h4.5"/><path d="M20 4v4.5h-4.5"/></svg>
+  </button>
+  <button class="iconbtn" id="monitor" title="اسمع الصوت" aria-label="اسمع الصوت">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="13" width="4" height="7" rx="2"/><rect x="17.5" y="13" width="4" height="7" rx="2"/></svg>
+  </button>
+  <div id="timer"><span class="dot"></span><span id="timerText">0:00</span></div>
+</div>
+
+<div id="hint"></div>
+
+<div id="bottom">
+  <div class="row" id="fxRow"></div>
+  <div class="row" id="voiceRow"></div>
+  <div id="voiceOpts">
+    <label>قوة الغلظ</label>
+    <input type="range" id="depth" min="0.65" max="1" step="0.01" value="0.8">
+  </div>
+  <div id="controls">
+    <button id="rec" aria-label="سجّل"><span class="ring"></span><span class="core"></span></button>
+  </div>
+</div>
+
+<div id="gate">
+  <h1>كاميرا</h1>
+  <p>مؤثرات على الوش والصوت، والتسجيل بيحفظ المؤثر جوّاه.</p>
+  <button id="start">افتح الكاميرا</button>
+  <div id="gateErr"></div>
+</div>
+
+<div id="result">
+  <video id="preview" playsinline loop controls></video>
+  <div class="actions">
+    <a id="dl" class="primary" download>تنزيل</a>
+    <button id="share">مشاركة</button>
+    <button id="again">تصوير تاني</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script type="module">
+  import {CameraApp} from './app.js';
+  const app = new CameraApp();
+  window.app = app;
+  app.mountUI();
+</script>
+</body>
+</html>

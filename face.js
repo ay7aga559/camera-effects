@@ -1,50 +1,17 @@
-// Face tracking with MediaPipe Tasks Vision, CPU delegate.
-// The CPU path is deliberate: it must work on phones where WebGL is
-// unavailable, and it gives the same 478-point face mesh either way.
+// Face tracking with face-api.js on the CPU backend.
+// Small on purpose: about 1.9 MB of runtime and models instead of 18 MB,
+// and no WebGL anywhere. It gives 68 points, which is plenty for glasses,
+// a mustache, a cap and a local eye/lip magnifier.
 
-const VERSION = '0.10.22-rc.20250304';
+const VERSION = '1.7.15';
 
 const SOURCES = [
-  {
-    bundle: './vision_bundle.mjs',
-    wasm: '.',
-    model: './face_landmarker.task',
-    label: 'repo',
-  },
-  {
-    bundle: `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/vision_bundle.mjs`,
-    wasm: `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`,
-    model: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-    label: 'cdn',
-  },
+  {bundle: './face-api.esm.js', models: '.', label: 'repo'},
+  {bundle: `https://cdn.jsdelivr.net/npm/@vladmandic/face-api@${VERSION}/dist/face-api.esm.js`, models: `https://cdn.jsdelivr.net/npm/@vladmandic/face-api@${VERSION}/model`, label: 'cdn'},
 ];
 
-let chosen = null;
+let api = null;
 let loadPromise = null;
-
-async function loadBundle(src, timeoutMs) {
-  return await new Promise((resolve, reject) => {
-    let done = false;
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      reject(new Error('timeout'));
-    }, timeoutMs);
-    import(/* @vite-ignore */ src)
-      .then((m) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        resolve(m);
-      })
-      .catch((e) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        reject(e);
-      });
-  });
-}
 
 export function webglState() {
   try {
@@ -56,36 +23,33 @@ export function webglState() {
   }
 }
 
-export async function ensureLandmarker(onState) {
+export async function ensureFaceApi(onState) {
   const say = (s) => { if (onState) onState(s); };
-  if (chosen) return chosen;
+  if (api) return api;
   if (loadPromise) return loadPromise;
 
   loadPromise = (async () => {
     const errors = [];
     for (let i = 0; i < SOURCES.length; i++) {
       const src = SOURCES[i];
-      say({phase: 'loading', attempt: i + 1, total: SOURCES.length, source: src.label});
+      say({phase: 'loading', attempt: i + 1, total: SOURCES.length});
       let mod;
       try {
-        mod = await loadBundle(src.bundle, i === 0 ? 8000 : 20000);
+        mod = await import(/* @vite-ignore */ src.bundle);
       } catch (e) {
-        errors.push(`${src.label}: ${(e && e.message) || e}`);
+        errors.push(`${src.label} bundle: ${(e && e.message) || e}`);
         continue;
       }
       try {
-        const fileset = await mod.FilesetResolver.forVisionTasks(src.wasm);
-        const lm = await mod.FaceLandmarker.createFromOptions(fileset, {
-          baseOptions: {modelAssetPath: src.model, delegate: 'CPU'},
-          runningMode: 'VIDEO',
-          numFaces: 1,
-          outputFaceBlendshapes: false,
-          outputFacialTransformationMatrixes: false,
-        });
-        chosen = {landmarker: lm, label: src.label};
-        return chosen;
+        const fa = mod.default && mod.default.nets ? mod.default : mod;
+        await fa.tf.setBackend('cpu');
+        await fa.tf.ready();
+        await fa.nets.tinyFaceDetector.loadFromUri(src.models);
+        await fa.nets.faceLandmark68Net.loadFromUri(src.models);
+        api = {fa, label: src.label};
+        return api;
       } catch (e) {
-        errors.push(`${src.label} model: ${(e && e.message) || e}`);
+        errors.push(`${src.label} models: ${(e && e.message) || e}`);
       }
     }
     loadPromise = null;
@@ -94,11 +58,15 @@ export async function ensureLandmarker(onState) {
   return loadPromise;
 }
 
-const POINTS = {
-  a: 468, b: 473, ml: 61, mr: 291, mt: 0, mb: 17, nose: 2, forehead: 10, tl: 234, tr: 454,
-};
-const FALLBACK = {a: [33, 133], b: [362, 263]};
 const SMOOTH = 0.55;
+
+function mean(pts, idx) {
+  let x = 0, y = 0, n = 0;
+  for (const i of idx) {
+    if (pts[i]) { x += pts[i].x; y += pts[i].y; n++; }
+  }
+  return n ? {x: x / n, y: y / n} : null;
+}
 
 export class Tracker {
   constructor(onState) {
@@ -109,75 +77,77 @@ export class Tracker {
     this.misses = 0;
     this.onState = onState || null;
     this.label = '';
-    this.lastTs = -1;
   }
 
   _say(s) { if (this.onState) this.onState(s); }
 
   async init() {
-    const src = await ensureLandmarker((s) => this._say(s));
-    this.lm = src.landmarker;
+    const src = await ensureFaceApi((s) => this._say(s));
+    this.fa = src.fa;
     this.label = src.label;
+    this.opts = new this.fa.TinyFaceDetectorOptions({inputSize: 224, scoreThreshold: 0.35});
     this.ready = true;
     this._say({phase: 'ready', source: src.label});
   }
 
-  _extract(lm) {
-    const m = {};
-    for (const k in POINTS) {
-      const p = lm[POINTS[k]];
-      if (p) m[k] = {x: p.x, y: p.y};
-    }
-    if (!m.a && lm.length >= 468) {
-      for (const k in FALLBACK) {
-        const pair = FALLBACK[k];
-        const i = lm[pair[0]], j = lm[pair[1]];
-        if (i && j) m[k] = {x: (i.x + j.x) / 2, y: (i.y + j.y) / 2};
-      }
-    }
-    if (!m.a || !m.b || !m.ml || !m.mr || !m.forehead || !m.tl || !m.tr) return null;
-    return m;
+  // 68 face-api points -> the metric set the overlays use
+  _toMetrics(pts, w, h) {
+    const n = (p) => ({x: p.x / w, y: p.y / h});
+    const eyeA = mean(pts, [36, 37, 38, 39, 40, 41]);
+    const eyeB = mean(pts, [42, 43, 44, 45, 46, 47]);
+    if (!eyeA || !eyeB) return null;
+    const tl = pts[1], tr = pts[15], ml = pts[48], mr = pts[54], mt = pts[51], mb = pts[57], nose = pts[33];
+    const brow = mean(pts, [21, 22]);
+    if (!tl || !tr || !ml || !mr || !mt || !mb || !nose || !brow) return null;
+    const ed = Math.hypot(eyeB.x - eyeA.x, eyeB.y - eyeA.y) || 1;
+    return {
+      a: n(eyeA),
+      b: n(eyeB),
+      ml: n(ml), mr: n(mr), mt: n(mt), mb: n(mb),
+      nose: n(nose),
+      forehead: {x: brow.x / w, y: Math.max(0, brow.y - ed * 0.55) / h},
+      tl: n(tl), tr: n(tr),
+    };
   }
 
-  // feed one frame; returns true if the frame was handed to the model
   send(source, ts) {
     if (!this.ready || this.busy) return false;
     this.busy = true;
-    try {
-      const t = ts > this.lastTs ? ts : this.lastTs + 1;
-      this.lastTs = t;
-      const res = this.lm.detectForVideo(source, t);
-      const lms = res && res.faceLandmarks;
-      if (!lms || !lms.length) {
-        this.misses++;
-        if (this.misses > 4 && this.latest) {
-          this.latest = null;
-          this._say({phase: 'noface'});
-        }
-      } else {
-        const m = this._extract(lms[0]);
-        if (m) {
-          this.misses = 0;
-          this.frames++;
-          if (!this.latest) {
-            this.latest = m;
-            this._say({phase: 'tracking'});
-          } else {
-            const s = {};
-            for (const k in m) {
-              const o = this.latest[k];
-              s[k] = {x: o.x + (m[k].x - o.x) * SMOOTH, y: o.y + (m[k].y - o.y) * SMOOTH};
-            }
-            this.latest = s;
+    const w = source.width, h = source.height;
+    this.fa
+      .detectSingleFace(source, this.opts)
+      .withFaceLandmarks(true)
+      .then((res) => {
+        if (!res || !res.landmarks) {
+          this.misses++;
+          if (this.misses > 4 && this.latest) {
+            this.latest = null;
+            this._say({phase: 'noface'});
           }
+          return;
         }
-      }
-    } catch (e) {
-      this._say({phase: 'error', error: (e && e.message) || String(e)});
-      this.ready = false;
-    } finally {
-      this.busy = false;
-    }
+        const m = this._toMetrics(res.landmarks.positions, w, h);
+        if (!m) return;
+        this.misses = 0;
+        this.frames++;
+        if (!this.latest) {
+          this.latest = m;
+          this._say({phase: 'tracking'});
+        } else {
+          const s = {};
+          for (const k in m) {
+            const o = this.latest[k];
+            s[k] = {x: o.x + (m[k].x - o.x) * SMOOTH, y: o.y + (m[k].y - o.y) * SMOOTH};
+          }
+          this.latest = s;
+        }
+      })
+      .catch((e) => {
+        this._say({phase: 'error', error: (e && e.message) || String(e)});
+      })
+      .then(() => {
+        this.busy = false;
+      });
     return true;
   }
 }

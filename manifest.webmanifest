@@ -1,0 +1,9 @@
+{
+  "name": "كاميرا مؤثرات",
+  "short_name": "كاميرا",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0b10",
+  "theme_color": "#0b0b10"
+}

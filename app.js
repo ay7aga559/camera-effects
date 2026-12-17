@@ -1,10 +1,10 @@
-import {applyMagnify} from './warp.js?v=20261217c';
-import {drawOverlay} from './effects.js?v=20261217c';
-import {Tracker} from './face.js?v=20261217c';
-import {VoiceChain} from './voice.js?v=20261217c';
+import {applyMagnify} from './warp.js?v=20261217d';
+import {drawOverlay} from './effects.js?v=20261217d';
+import {Tracker} from './face.js?v=20261217d';
+import {VoiceChain} from './voice.js?v=20261217d';
 
 const OUT_W = 720;
-const BUILD = '20261217c';
+const BUILD = '20261217d';
 
 const EFFECTS = [
   {
@@ -304,7 +304,11 @@ export class CameraApp {
         this.voice.setRatio(this.depth);
         await this.voice.resume();
       } catch (e) {
-        this.toast('الميكروفون مش متاح، الفيديو هيتسجل من غير صوت');
+        this.audioError = (e && e.name === 'NotReadableError')
+          ? 'الميكروفون مشغول في تطبيق تاني'
+          : 'الميكروفون مش متاح';
+        this.toast(this.audioError + '، الفيديو هيتسجل من غير صوت', 4000);
+        this.status(this.audioError + ' — التسجيل هيكون من غير صوت', 'warn');
       }
 
       try {
@@ -553,7 +557,11 @@ export class CameraApp {
     if (this.recording || !this.started) return;
     const vStream = this.out.captureStream(30);
     const tracks = [vStream.getVideoTracks()[0]];
-    if (this.voice && this.voice.recordTrack) tracks.push(this.voice.recordTrack);
+    const aTrack = this.voice && this.voice.recordTrack;
+    if (aTrack) tracks.push(aTrack);
+    if (!aTrack) {
+      this.status((this.audioError || 'مفيش صوت') + ' — التسجيل ده من غير صوت', 'warn');
+    }
     const stream = new MediaStream(tracks);
     const mimeType = this.pickMime();
     const opts = {videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000};
@@ -587,6 +595,7 @@ export class CameraApp {
         this.showResult(blob, type);
       }
     };
+    if (!aTrack) this.toast('تسجيل من غير صوت: ' + (this.audioError || 'الميكروفون مقفول'), 3500);
     this.recorder = rec;
     rec.start(1000);
     this.recording = true;

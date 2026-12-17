@@ -41,7 +41,7 @@ export class VoiceChain {
   async init() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     this.ctx = new Ctx({latencyHint: 'interactive'});
-    await this.ctx.audioWorklet.addModule('./voice-worklet.js');
+    await this.ctx.audioWorklet.addModule('./voice-worklet.js?v=20261217a');
 
     const ctx = this.ctx;
     this.dest = ctx.createMediaStreamDestination();

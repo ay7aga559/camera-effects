@@ -116,7 +116,7 @@ export class Tracker {
     const w = source.width, h = source.height;
     this.fa
       .detectSingleFace(source, this.opts)
-      .withFaceLandmarks(true)
+      .withFaceLandmarks()
       .then((res) => {
         if (!res || !res.landmarks) {
           this.misses++;

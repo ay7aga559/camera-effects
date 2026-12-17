@@ -175,6 +175,17 @@
 <div id="toast"></div>
 <div id="ver">v20261217b</div>
 
+<script>
+  // self-test hook: ?nogl=1 hides WebGL from the page, to prove the app does not need it
+  if (location.search.indexOf('nogl=1') >= 0) {
+    const orig = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type) {
+      const t = String(type);
+      if (t.indexOf('webgl') === 0 || t === 'experimental-webgl') return null;
+      return orig.apply(this, arguments);
+    };
+  }
+</script>
 <script type="module">
   import {CameraApp} from './app.js?v=20261217b';
   const app = new CameraApp();

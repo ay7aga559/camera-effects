@@ -1,10 +1,10 @@
-import {applyMagnify} from './warp.js?v=20261217b';
-import {drawOverlay} from './effects.js?v=20261217b';
-import {Tracker} from './face.js?v=20261217b';
-import {VoiceChain} from './voice.js?v=20261217b';
+import {applyMagnify} from './warp.js?v=20261217c';
+import {drawOverlay} from './effects.js?v=20261217c';
+import {Tracker} from './face.js?v=20261217c';
+import {VoiceChain} from './voice.js?v=20261217c';
 
 const OUT_W = 720;
-const BUILD = '20261217b';
+const BUILD = '20261217c';
 
 const EFFECTS = [
   {
@@ -658,4 +658,4 @@ export class CameraApp {
       if (e && e.name !== 'AbortError') this.toast('المشاركة اتلغت');
     }
   }
-    }
+}

@@ -93,37 +93,43 @@ export class CameraApp {
     this.detCanvas.height = Math.round(DET_W * OUT_H / OUT_W);
     this.detCtx = this.detCanvas.getContext('2d', {alpha: false});
 
-    for (const fx of EFFECTS) {
-      const b = document.createElement('button');
-      b.className = 'pill' + (fx.id === this.effect ? ' sel' : '');
-      b.dataset.id = fx.id;
-      b.innerHTML = `${fx.icon}<span>${fx.label}</span>`;
-      b.addEventListener('click', () => this.setEffect(fx.id));
-      this.el.fxRow.appendChild(b);
+    if (this.el.fxRow) {
+      for (const fx of EFFECTS) {
+        const b = document.createElement('button');
+        b.className = 'pill' + (fx.id === this.effect ? ' sel' : '');
+        b.dataset.id = fx.id;
+        b.innerHTML = `${fx.icon}<span>${fx.label}</span>`;
+        b.addEventListener('click', () => this.setEffect(fx.id));
+        this.el.fxRow.appendChild(b);
+      }
     }
-    for (const v of VOICES) {
-      const b = document.createElement('button');
-      b.className = 'pill' + (v.id === this.voiceId ? ' sel' : '');
-      b.dataset.id = v.id;
-      b.innerHTML = `${v.icon}<span>${v.label}</span>`;
-      b.addEventListener('click', () => this.setVoice(v.id));
-      this.el.voiceRow.appendChild(b);
+    if (this.el.voiceRow) {
+      for (const v of VOICES) {
+        const b = document.createElement('button');
+        b.className = 'pill' + (v.id === this.voiceId ? ' sel' : '');
+        b.dataset.id = v.id;
+        b.innerHTML = `${v.icon}<span>${v.label}</span>`;
+        b.addEventListener('click', () => this.setVoice(v.id));
+        this.el.voiceRow.appendChild(b);
+      }
     }
 
-    this.el.start.addEventListener('click', () => this.startCamera());
-    this.el.rec.addEventListener('click', () => this.toggleRecord());
-    this.el.flip.addEventListener('click', () => this.flipCamera());
-    this.el.monitor.addEventListener('click', () => this.toggleMonitor());
-    this.el.depth.addEventListener('input', (e) => {
+    const on = (el, ev, fn) => { if (el) el.addEventListener(ev, fn); };
+    on(this.el.start, 'click', () => this.startCamera());
+    on(this.el.rec, 'click', () => this.toggleRecord());
+    on(this.el.flip, 'click', () => this.flipCamera());
+    on(this.el.monitor, 'click', () => this.toggleMonitor());
+    on(this.el.depth, 'input', (e) => {
       this.depth = parseFloat(e.target.value);
       if (this.voice) this.voice.setRatio(this.depth);
     });
-    this.el.again.addEventListener('click', () => this.closeResult());
-    this.el.share.addEventListener('click', () => this.shareLast());
+    on(this.el.again, 'click', () => this.closeResult());
+    on(this.el.share, 'click', () => this.shareLast());
   }
 
   toast(msg, ms = 2600) {
-    const t = this.el.toast;
+    const t = this.el && this.el.toast;
+    if (!t) return;
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(this._toastT);
@@ -134,6 +140,7 @@ export class CameraApp {
     this.effect = id;
     const fx = EFFECTS.find((e) => e.id === id) || EFFECTS[0];
     this.warpMode = fx.warp;
+    if (!this.el || !this.el.fxRow) return;
     for (const b of this.el.fxRow.children) {
       b.classList.toggle('sel', b.dataset.id === id);
     }
@@ -141,11 +148,13 @@ export class CameraApp {
 
   setVoice(id) {
     this.voiceId = id;
-    for (const b of this.el.voiceRow.children) {
-      b.classList.toggle('sel', b.dataset.id === id);
+    if (this.el && this.el.voiceRow) {
+      for (const b of this.el.voiceRow.children) {
+        b.classList.toggle('sel', b.dataset.id === id);
+      }
     }
     const on = id === 'deep';
-    this.el.voiceOpts.classList.toggle('show', on);
+    if (this.el && this.el.voiceOpts) this.el.voiceOpts.classList.toggle('show', on);
     if (this.voice) this.voice.setEffect(on);
   }
 
@@ -370,11 +379,10 @@ export class CameraApp {
   // ---------- recording ----------
   pickMime() {
     const list = [
-      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      'video/mp4;codecs=h264,aac',
-      'video/mp4',
-      'video/webm;codecs=vp9,opus',
       'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp9,opus',
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4',
       'video/webm',
     ];
     for (const m of list) {
@@ -451,7 +459,7 @@ export class CameraApp {
   stopRecording() {
     if (!this.recording) return Promise.resolve(null);
     return new Promise((resolve) => {
-      this._resolveRec = resolve;
+      if (!this._resolveRec) this._resolveRec = resolve;
       try { this.recorder.stop(); } catch (e) { resolve(null); }
     });
   }

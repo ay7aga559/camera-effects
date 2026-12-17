@@ -1,9 +1,10 @@
-import {Warper} from './warp.js';
-import {drawOverlay} from './effects.js';
-import {Tracker} from './face.js';
-import {VoiceChain} from './voice.js';
+import {Warper} from './warp.js?v=20261217a';
+import {drawOverlay} from './effects.js?v=20261217a';
+import {Tracker} from './face.js?v=20261217a';
+import {VoiceChain} from './voice.js?v=20261217a';
 
 const OUT_W = 720;
+const BUILD = '20261217a';
 
 const EFFECTS = [
   {
@@ -44,7 +45,7 @@ export class CameraApp {
     this.effect = 'none';
     this.voiceId = 'off';
     this.facing = 'user';
-    this.mirror = true;
+    this.mirror = false;
     this.recording = false;
     this.tracker = null;
     this.voice = null;
@@ -72,6 +73,8 @@ export class CameraApp {
       rec: document.getElementById('rec'),
       flip: document.getElementById('flip'),
       mirror: document.getElementById('mirror'),
+      mirrorLabel: document.getElementById('mirrorLabel'),
+      ver: document.getElementById('ver'),
       monitor: document.getElementById('monitor'),
       timer: document.getElementById('timer'),
       timerText: document.getElementById('timerText'),
@@ -126,6 +129,7 @@ export class CameraApp {
     on(this.el.again, 'click', () => this.closeResult());
     on(this.el.share, 'click', () => this.shareLast());
 
+    this.syncMirrorUI();
     window.addEventListener('resize', () => this.sizeOut());
     window.addEventListener('orientationchange', () => setTimeout(() => this.sizeOut(), 300));
   }
@@ -186,8 +190,15 @@ export class CameraApp {
 
   toggleMirror() {
     this.mirror = !this.mirror;
-    if (this.el && this.el.mirror) this.el.mirror.classList.toggle('on', this.mirror);
-    this.toast(this.mirror ? 'الصورة زي المراية' : 'الصورة زي ما الكاميرا شايفاها');
+    this.syncMirrorUI();
+    this.toast(this.mirror ? 'الصورة بقت زي المراية' : 'الصورة بقت زي الكاميرا');
+  }
+
+  syncMirrorUI() {
+    if (!this.el) return;
+    if (this.el.mirrorLabel) this.el.mirrorLabel.textContent = this.mirror ? 'مراية' : 'زي الكاميرا';
+    if (this.el.mirror) this.el.mirror.classList.toggle('on', this.mirror);
+    if (this.el.ver) this.el.ver.textContent = 'v' + BUILD;
   }
 
   toggleMonitor() {
@@ -210,7 +221,7 @@ export class CameraApp {
   onTrackerState(s) {
     if (!s) return;
     if (s.phase === 'loading') {
-      this.status(`بحمّل تتبع الوش… (${s.attempt}/${s.total})`, 'busy');
+      this.status(`بحمّل تتبع الوش… (${s.attempt}/${s.total}) · v${BUILD}`, 'busy');
     } else if (s.phase === 'ready') {
       this.status('التتبع جاهز، دور على وشك…', 'ok');
       setTimeout(() => {

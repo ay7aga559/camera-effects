@@ -4,8 +4,6 @@ import {Tracker} from './face.js';
 import {VoiceChain} from './voice.js';
 
 const OUT_W = 720;
-const OUT_H = 1280;
-const DET_W = 360;
 
 const EFFECTS = [
   {
@@ -46,6 +44,7 @@ export class CameraApp {
     this.effect = 'none';
     this.voiceId = 'off';
     this.facing = 'user';
+    this.mirror = true;
     this.recording = false;
     this.tracker = null;
     this.voice = null;
@@ -57,7 +56,6 @@ export class CameraApp {
     this.frames = 0;
   }
 
-  // ---------- UI ----------
   mountUI() {
     this.el = {
       out: document.getElementById('out'),
@@ -70,8 +68,10 @@ export class CameraApp {
       start: document.getElementById('start'),
       gateErr: document.getElementById('gateErr'),
       hint: document.getElementById('hint'),
+      status: document.getElementById('status'),
       rec: document.getElementById('rec'),
       flip: document.getElementById('flip'),
+      mirror: document.getElementById('mirror'),
       monitor: document.getElementById('monitor'),
       timer: document.getElementById('timer'),
       timerText: document.getElementById('timerText'),
@@ -85,12 +85,11 @@ export class CameraApp {
 
     this.out = this.el.out;
     this.octx = this.out.getContext('2d');
-    this.out.width = OUT_W;
-    this.out.height = OUT_H;
+    this.sizeOut();
     this.glCanvas = document.createElement('canvas');
     this.detCanvas = document.createElement('canvas');
-    this.detCanvas.width = DET_W;
-    this.detCanvas.height = Math.round(DET_W * OUT_H / OUT_W);
+    this.detCanvas.width = 360;
+    this.detCanvas.height = 640;
     this.detCtx = this.detCanvas.getContext('2d', {alpha: false});
 
     if (this.el.fxRow) {
@@ -118,6 +117,7 @@ export class CameraApp {
     on(this.el.start, 'click', () => this.startCamera());
     on(this.el.rec, 'click', () => this.toggleRecord());
     on(this.el.flip, 'click', () => this.flipCamera());
+    on(this.el.mirror, 'click', () => this.toggleMirror());
     on(this.el.monitor, 'click', () => this.toggleMonitor());
     on(this.el.depth, 'input', (e) => {
       this.depth = parseFloat(e.target.value);
@@ -125,6 +125,32 @@ export class CameraApp {
     });
     on(this.el.again, 'click', () => this.closeResult());
     on(this.el.share, 'click', () => this.shareLast());
+
+    window.addEventListener('resize', () => this.sizeOut());
+    window.addEventListener('orientationchange', () => setTimeout(() => this.sizeOut(), 300));
+  }
+
+  // portrait canvas that matches the screen, so nothing gets cropped
+  sizeOut() {
+    const vw = Math.max(1, window.innerWidth || 390);
+    const vh = Math.max(1, window.innerHeight || 844);
+    let H = Math.round(OUT_W * vh / vw);
+    H = Math.min(1600, Math.max(720, H));
+    if (H % 2) H += 1;
+    this.out.width = OUT_W;
+    this.out.height = H;
+  }
+
+  status(text, kind) {
+    const el = this.el && this.el.status;
+    if (!el) return;
+    if (!text) {
+      el.classList.remove('show');
+      el.textContent = '';
+      return;
+    }
+    el.textContent = text;
+    el.className = 'show ' + (kind || '');
   }
 
   toast(msg, ms = 2600) {
@@ -158,11 +184,17 @@ export class CameraApp {
     if (this.voice) this.voice.setEffect(on);
   }
 
+  toggleMirror() {
+    this.mirror = !this.mirror;
+    if (this.el && this.el.mirror) this.el.mirror.classList.toggle('on', this.mirror);
+    this.toast(this.mirror ? 'الصورة زي المراية' : 'الصورة زي ما الكاميرا شايفاها');
+  }
+
   toggleMonitor() {
     if (!this.voice) return;
     const on = !this.voice.monitor;
     this.voice.setMonitor(on);
-    this.el.monitor.classList.toggle('on', on);
+    if (this.el && this.el.monitor) this.el.monitor.classList.toggle('on', on);
     if (on) this.toast('خليك بالسماعة عشان مايحصلش صفير');
   }
 
@@ -170,8 +202,25 @@ export class CameraApp {
   async initPipeline() {
     if (!this.warper) this.warper = new Warper(this.glCanvas);
     if (!this.tracker) {
-      this.tracker = new Tracker();
+      this.tracker = new Tracker((s) => this.onTrackerState(s));
       await this.tracker.init();
+    }
+  }
+
+  onTrackerState(s) {
+    if (!s) return;
+    if (s.phase === 'loading') {
+      this.status(`بحمّل تتبع الوش… (${s.attempt}/${s.total})`, 'busy');
+    } else if (s.phase === 'ready') {
+      this.status('التتبع جاهز، دور على وشك…', 'ok');
+      setTimeout(() => {
+        if (this.tracker && this.tracker.latest) this.status('');
+      }, 2500);
+    } else if (s.phase === 'tracking') {
+      this.status('التتبع شغال', 'ok');
+      setTimeout(() => this.status(''), 1800);
+    } else if (s.phase === 'noface') {
+      this.status('مش شايف وش في الصورة', 'warn');
     }
   }
 
@@ -183,35 +232,53 @@ export class CameraApp {
   }
 
   async startCamera() {
-    const err = this.el.gateErr;
-    err.textContent = '';
+    const err = this.el && this.el.gateErr;
+    if (err) err.textContent = '';
     if (!window.isSecureContext) {
-      err.textContent = 'اللينك لازم يفتح على https عشان الكاميرا تشتغل.';
+      if (err) err.textContent = 'اللينك لازم يفتح على https عشان الكاميرا تشتغل.';
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      err.textContent = 'المتصفح ده مابيدعمش الكاميرا من الويب.';
+      if (err) err.textContent = 'المتصفح ده مابيدعمش الكاميرا من الويب.';
       return;
     }
-    this.el.start.disabled = true;
-    this.el.start.textContent = 'بيجهّز...';
+    if (this.el && this.el.start) {
+      this.el.start.disabled = true;
+      this.el.start.textContent = 'بيجهّز...';
+    }
     try {
-      await this.initPipeline();
-      await this.initVoice();
       this.video = this.el.src;
       await this.openVideoStream();
-      await this.openAudioStream();
-      this.voice.attachStream(this.audioStream);
-      this.voice.setEffect(this.voiceId === 'deep');
-      this.voice.setRatio(this.depth);
-      await this.voice.resume();
+      // the preview comes up even if tracking or the mic fail
       this.started = true;
-      this.el.gate.classList.add('hidden');
+      if (this.el && this.el.gate) this.el.gate.classList.add('hidden');
+      this.sizeOut();
       this.startLoop();
+
+      try {
+        await this.initVoice();
+        await this.openAudioStream();
+        this.voice.attachStream(this.audioStream);
+        this.voice.setEffect(this.voiceId === 'deep');
+        this.voice.setRatio(this.depth);
+        await this.voice.resume();
+      } catch (e) {
+        this.toast('الميكروفون مش متاح، الفيديو هيتسجل من غير صوت');
+      }
+
+      try {
+        this.status('بحمّل تتبع الوش…', 'busy');
+        await this.initPipeline();
+      } catch (e) {
+        this.tracker = null;
+        this.status('تتبع الوش مش اتحمّل: ' + ((e && e.message) || e), 'err');
+      }
     } catch (e) {
-      this.el.start.disabled = false;
-      this.el.start.textContent = 'افتح الكاميرا';
-      err.textContent = this.errText(e);
+      if (this.el && this.el.start) {
+        this.el.start.disabled = false;
+        this.el.start.textContent = 'افتح الكاميرا';
+      }
+      if (err) err.textContent = this.errText(e);
     }
   }
 
@@ -233,20 +300,21 @@ export class CameraApp {
     if (this.videoStream) {
       for (const t of this.videoStream.getTracks()) t.stop();
     }
-    const want = {
-      facingMode: this.facing,
-      width: {ideal: 720},
-      height: {ideal: 1280},
-      frameRate: {ideal: 30, max: 30},
-    };
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({audio: false, video: want});
-    } catch (e) {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: false, video: {facingMode: this.facing},
-      });
+    const tries = [
+      {facingMode: this.facing, width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 30}},
+      {facingMode: this.facing, width: {ideal: 640}, height: {ideal: 480}},
+      {facingMode: this.facing},
+    ];
+    let stream = null, lastErr = null;
+    for (const t of tries) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({audio: false, video: t});
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
     }
+    if (!stream) throw lastErr || new Error('camera failed');
     this.videoStream = stream;
     this.video.srcObject = stream;
     this.video.muted = true;
@@ -254,6 +322,7 @@ export class CameraApp {
     await new Promise((res) => {
       if (this.video.videoWidth) return res();
       this.video.addEventListener('loadedmetadata', res, {once: true});
+      setTimeout(res, 3000);
     });
   }
 
@@ -279,11 +348,18 @@ export class CameraApp {
     }
   }
 
-  // file / canvas driven source (used by the self test)
   async startWithMedia(source) {
     this.video = source;
-    await this.initPipeline();
-    await this.initVoice();
+    this.sizeOut();
+    try {
+      await this.initVoice();
+    } catch (e) {}
+    try {
+      await this.initPipeline();
+    } catch (e) {
+      this.tracker = null;
+      this.status('تتبع الوش مش اتحمّل: ' + ((e && e.message) || e), 'err');
+    }
     this.started = true;
     if (this.el && this.el.gate) this.el.gate.classList.add('hidden');
     this.startLoop();
@@ -337,6 +413,10 @@ export class CameraApp {
 
     if (this.tracker && ts - this._lastSend > 30) {
       const dc = this.detCanvas;
+      if (dc.width !== 360) {
+        dc.width = 360;
+        dc.height = 640;
+      }
       this.detCtx.drawImage(v, 0, 0, dc.width, dc.height);
       if (this.tracker.send(dc)) this._lastSend = ts;
     }
@@ -348,13 +428,19 @@ export class CameraApp {
 
     const ctx = this.octx;
     const W = this.out.width, H = this.out.height;
-    const s = Math.max(W / vw, H / vh);
+    const s = Math.min(W / vw, H / vh);   // fit the whole frame, never crop it
     const dw = vw * s, dh = vh * s;
     const dx = (W - dw) / 2, dy = (H - dh) / 2;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    if (this.mirror) {
+      ctx.translate(W, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(this.glCanvas, dx, dy, dw, dh);
 
     if (m) {
@@ -363,15 +449,15 @@ export class CameraApp {
         ctx.save();
         ctx.translate(dx, dy);
         ctx.scale(s, s);
-        drawOverlay(ctx, m, fx.overlay, vw, vh);
+        drawOverlay(ctx, m, fx.overlay, vw, vh, this.mirror);
         ctx.restore();
       }
     }
+    ctx.restore();
 
     if (this.el && this.el.hint) {
       const lost = ts - this.lastFaceAt > 1500;
       this.el.hint.classList.toggle('show', lost && this.started);
-      if (lost) this.el.hint.textContent = 'قف قصاد الكاميرا وخلي وشك واضح';
     }
     this.frames++;
   }
@@ -392,11 +478,8 @@ export class CameraApp {
   }
 
   toggleRecord() {
-    if (this.recording) {
-      this.stopRecording();
-    } else {
-      this.beginRecording();
-    }
+    if (this.recording) this.stopRecording();
+    else this.beginRecording();
   }
 
   beginRecording() {

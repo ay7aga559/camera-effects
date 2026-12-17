@@ -426,7 +426,7 @@ export class CameraApp {
         this.el.rec.classList.remove('rec');
         this.el.timer.classList.remove('show');
       }
-      for (const t of stream.getTracks()) t.stop();
+      for (const t of vStream.getTracks()) t.stop();
       this.lastBlob = blob;
       this.lastMime = type;
       if (this._resolveRec) {

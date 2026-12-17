@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>self test</title>
+<style>
+  body{background:#111;color:#eee;font:14px system-ui;margin:0;padding:16px}
+  canvas{width:100%;max-width:360px;border-radius:10px;display:block;margin:10px 0}
+  button{font:inherit;padding:10px 18px;border-radius:10px;border:0;background:#8b5cf6;color:#fff}
+  pre{white-space:pre-wrap;font-size:12px;color:#9ae6b4}
+  video{width:1px;height:1px;opacity:0}
+</style>
+</head>
+<body>
+<h3>self test</h3>
+<button id="go">run</button>
+<pre id="log">idle</pre>
+<canvas id="out" width="720" height="1280"></canvas>
+<video id="src" playsinline muted loop></video>
+<video id="check" playsinline muted></video>
+<script type="module" src="./test.js"></script>
+</body>
+</html>

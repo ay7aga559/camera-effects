@@ -1,10 +1,10 @@
-import {Warper} from './warp.js?v=20261217a';
-import {drawOverlay} from './effects.js?v=20261217a';
-import {Tracker} from './face.js?v=20261217a';
-import {VoiceChain} from './voice.js?v=20261217a';
+import {applyMagnify} from './warp.js?v=20261217b';
+import {drawOverlay} from './effects.js?v=20261217b';
+import {Tracker} from './face.js?v=20261217b';
+import {VoiceChain} from './voice.js?v=20261217b';
 
 const OUT_W = 720;
-const BUILD = '20261217a';
+const BUILD = '20261217b';
 
 const EFFECTS = [
   {
@@ -40,6 +40,16 @@ const VOICES = [
   },
 ];
 
+function detectWebGL() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+    return gl ? 'نعم' : 'لا';
+  } catch (e) {
+    return 'لا';
+  }
+}
+
 export class CameraApp {
   constructor() {
     this.effect = 'none';
@@ -49,7 +59,6 @@ export class CameraApp {
     this.recording = false;
     this.tracker = null;
     this.voice = null;
-    this.warper = null;
     this.video = null;
     this.started = false;
     this.lastFaceAt = 0;
@@ -58,6 +67,7 @@ export class CameraApp {
   }
 
   mountUI() {
+    this.webgl = detectWebGL();
     this.el = {
       out: document.getElementById('out'),
       src: document.getElementById('src'),
@@ -89,7 +99,6 @@ export class CameraApp {
     this.out = this.el.out;
     this.octx = this.out.getContext('2d');
     this.sizeOut();
-    this.glCanvas = document.createElement('canvas');
     this.detCanvas = document.createElement('canvas');
     this.detCanvas.width = 360;
     this.detCanvas.height = 640;
@@ -130,6 +139,7 @@ export class CameraApp {
     on(this.el.share, 'click', () => this.shareLast());
 
     this.syncMirrorUI();
+    this.setDeviceInfo();
     window.addEventListener('resize', () => this.sizeOut());
     window.addEventListener('orientationchange', () => setTimeout(() => this.sizeOut(), 300));
   }
@@ -211,27 +221,47 @@ export class CameraApp {
 
   // ---------- pipeline ----------
   async initPipeline() {
-    if (!this.warper) this.warper = new Warper(this.glCanvas);
     if (!this.tracker) {
       this.tracker = new Tracker((s) => this.onTrackerState(s));
       await this.tracker.init();
     }
   }
 
+  deviceLine(extra) {
+    return `v${BUILD} · WebGL: ${this.webgl || 'لا'} · التتبع: ${extra || this.trackerState || 'لسه'}`;
+  }
+
+  setDeviceInfo() {
+    const el = this.el && this.el.ver;
+    if (el) el.textContent = this.deviceLine();
+  }
+
   onTrackerState(s) {
     if (!s) return;
     if (s.phase === 'loading') {
-      this.status(`بحمّل تتبع الوش… (${s.attempt}/${s.total}) · v${BUILD}`, 'busy');
+      this.trackerState = `بحمّل (${s.attempt}/${s.total})`;
+      this.setDeviceInfo();
+      this.status(`بحمّل تتبع الوش… (${s.attempt}/${s.total})`, 'busy');
     } else if (s.phase === 'ready') {
+      this.trackerState = 'جاهز';
+      this.setDeviceInfo();
       this.status('التتبع جاهز، دور على وشك…', 'ok');
       setTimeout(() => {
         if (this.tracker && this.tracker.latest) this.status('');
       }, 2500);
     } else if (s.phase === 'tracking') {
+      this.trackerState = 'شغال';
+      this.setDeviceInfo();
       this.status('التتبع شغال', 'ok');
       setTimeout(() => this.status(''), 1800);
     } else if (s.phase === 'noface') {
+      this.trackerState = 'مش شايف وش';
+      this.setDeviceInfo();
       this.status('مش شايف وش في الصورة', 'warn');
+    } else if (s.phase === 'error') {
+      this.trackerState = 'وقف';
+      this.setDeviceInfo();
+      this.status('التتبع وقف: ' + (s.error || ''), 'err');
     }
   }
 
@@ -416,30 +446,45 @@ export class CameraApp {
     };
   }
 
+  regions(m, vw, vh, s, dx, dy) {
+    if (!m || this.warpMode !== 'big') return null;
+    const ed = Math.hypot((m.b.x - m.a.x) * vw, (m.b.y - m.a.y) * vh) || 1;
+    const mw = Math.hypot((m.mr.x - m.ml.x) * vw, (m.mr.y - m.ml.y) * vh) || ed * 0.5;
+    const P = (p) => ({x: p.x * vw * s + dx, y: p.y * vh * s + dy});
+    const A = P(m.a), Bp = P(m.b), ML = P(m.ml), MR = P(m.mr), MT = P(m.mt), MB = P(m.mb);
+    const eyeR = ed * s * 0.62;
+    const mwS = mw * s;
+    return [
+      {cx: A.x, cy: A.y, rx: eyeR, ry: eyeR * 0.92, k: 1.30},
+      {cx: Bp.x, cy: Bp.y, rx: eyeR, ry: eyeR * 0.92, k: 1.30},
+      {cx: (ML.x + MR.x) / 2, cy: (MT.y + MB.y) / 2, rx: mwS * 0.78, ry: mwS * 0.42, k: 1.28},
+    ];
+  }
+
   renderFrame(ts) {
     const d = this.dims();
     if (!d) return;
     const v = this.video;
     const vw = d.w, vh = d.h;
 
-    if (this.tracker && ts - this._lastSend > 30) {
+    if (this.tracker && this.tracker.ready && ts - this._lastSend > 90) {
       const dc = this.detCanvas;
-      if (dc.width !== 360) {
-        dc.width = 360;
-        dc.height = 640;
+      const dw2 = Math.min(480, vw);
+      const dh2 = Math.round(dw2 * vh / vw);
+      if (dc.width !== dw2 || dc.height !== dh2) {
+        dc.width = dw2;
+        dc.height = dh2;
       }
-      this.detCtx.drawImage(v, 0, 0, dc.width, dc.height);
-      if (this.tracker.send(dc)) this._lastSend = ts;
+      this.detCtx.drawImage(v, 0, 0, dw2, dh2);
+      if (this.tracker.send(dc, ts)) this._lastSend = ts;
     }
 
     const m = this.tracker ? this.tracker.latest : null;
     if (m) this.lastFaceAt = ts;
 
-    this.warper.draw(v, this._deform(m, vw, vh));
-
     const ctx = this.octx;
     const W = this.out.width, H = this.out.height;
-    const s = Math.min(W / vw, H / vh);   // fit the whole frame, never crop it
+    const s = Math.min(W / vw, H / vh);
     const dw = vw * s, dh = vh * s;
     const dx = (W - dw) / 2, dy = (H - dh) / 2;
 
@@ -452,7 +497,18 @@ export class CameraApp {
       ctx.translate(W, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(this.glCanvas, dx, dy, dw, dh);
+    try {
+      ctx.drawImage(v, dx, dy, dw, dh);
+    } catch (e) {
+      ctx.restore();
+      return;
+    }
+
+    if (m && this.warpMode === 'big') {
+      try {
+        applyMagnify(ctx, this.out, this.regions(m, vw, vh, s, dx, dy));
+      } catch (e) {}
+    }
 
     if (m) {
       const fx = EFFECTS.find((e) => e.id === this.effect);
@@ -468,7 +524,7 @@ export class CameraApp {
 
     if (this.el && this.el.hint) {
       const lost = ts - this.lastFaceAt > 1500;
-      this.el.hint.classList.toggle('show', lost && this.started);
+      this.el.hint.classList.toggle('show', lost && this.started && !!this.tracker && this.tracker.ready);
     }
     this.frames++;
   }
@@ -602,4 +658,4 @@ export class CameraApp {
       if (e && e.name !== 'AbortError') this.toast('المشاركة اتلغت');
     }
   }
-}
+    }

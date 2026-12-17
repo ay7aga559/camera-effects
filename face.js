@@ -1,45 +1,73 @@
 // Face tracking wrapper around MediaPipe FaceMesh.
-// The runtime (wasm + model) is loaded from a CDN on first use, with a mirror
-// as fallback, so the site itself is only text files.
+// The runtime (wasm + model) is loaded on first use from the repo itself when
+// it is there, then from a chain of CDNs. Every step reports its state so the
+// app can show it instead of failing silently.
 
-const CDN_BASES = [
-  'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619',
-  'https://unpkg.com/@mediapipe/face_mesh@0.4.1633559619',
+const CDN_VERSION = '0.4.1633559619';
+const SOURCES = [
+  {script: './fm_face_mesh.js', base: './', prefix: 'fm_'},
+  {script: `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
+  {script: `https://fastly.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://fastly.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
+  {script: `https://unpkg.com/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://unpkg.com/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
 ];
 
-let cdnBase = null;
+let chosen = null;
 let loadPromise = null;
 
-function loadScript(src) {
+function loadScript(src, timeoutMs) {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      reject(new Error('timeout'));
+    }, timeoutMs);
     s.src = src;
     s.async = true;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error('failed to load ' + src));
+    s.onload = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    s.onerror = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      reject(new Error('load failed'));
+    };
     document.head.appendChild(s);
   });
 }
 
-export function ensureFaceMesh() {
-  if (typeof window.FaceMesh === 'function') {
-    return Promise.resolve(cdnBase || CDN_BASES[0]);
+export function ensureFaceMesh(onState) {
+  const say = (s) => { if (onState) onState(s); };
+  if (typeof window.FaceMesh === 'function' && chosen) {
+    return Promise.resolve(chosen);
   }
   if (loadPromise) return loadPromise;
+
   loadPromise = (async () => {
-    for (const base of CDN_BASES) {
+    const errors = [];
+    for (let i = 0; i < SOURCES.length; i++) {
+      const src = SOURCES[i];
+      if (i === 0 && !src) continue;
+      say({phase: 'loading', attempt: i + 1, total: SOURCES.length});
       try {
-        await loadScript(base + '/face_mesh.js');
+        await loadScript(src.script, i === 0 ? 6000 : 12000);
       } catch (e) {
+        errors.push(`${i === 0 ? 'repo' : 'cdn' + i}: ${e.message}`);
         continue;
       }
       if (typeof window.FaceMesh === 'function') {
-        cdnBase = base;
-        return base;
+        chosen = src;
+        return src;
       }
+      errors.push(`${i === 0 ? 'repo' : 'cdn' + i}: loaded but no FaceMesh`);
     }
     loadPromise = null;
-    throw new Error('مكتبة تتبع الوش ماحملتش');
+    throw new Error(errors.join(' | '));
   })();
   return loadPromise;
 }
@@ -57,41 +85,39 @@ const POINTS = {
   tr: 454,     // temple (image right)
 };
 
-// fallbacks if iris landmarks are missing
-const FALLBACK = {
-  a: [33, 133],
-  b: [362, 263],
-};
+const FALLBACK = {a: [33, 133], b: [362, 263]};
 
 const SMOOTH = 0.55;
 
 export class Tracker {
-  constructor() {
+  constructor(onState) {
     this.latest = null;
-    this.raw = null;
     this.busy = false;
     this.ready = false;
     this.frames = 0;
     this.misses = 0;
-    this.lastResultAt = 0;
-    this.onMetrics = null;
+    this.onState = onState || null;
+    this.lastError = null;
   }
 
+  _say(s) { if (this.onState) this.onState(s); }
+
   async init() {
-    const base = await ensureFaceMesh();
+    const src = await ensureFaceMesh((s) => this._say(s));
     const fm = new window.FaceMesh({
-      locateFile: (file) => `${base}/${file}`,
+      locateFile: (file) => `${src.base}/${src.prefix}${file}`.replace('//', '/').replace('https:/', 'https://'),
     });
     fm.setOptions({
       maxNumFaces: 1,
       refineLandmarks: true,
-      minDetectionConfidence: 0.5,
-      minTrackingConfidence: 0.5,
+      minDetectionConfidence: 0.4,
+      minTrackingConfidence: 0.4,
     });
     fm.onResults((r) => this._onResults(r));
     await fm.initialize();
     this.fm = fm;
     this.ready = true;
+    this._say({phase: 'ready'});
   }
 
   _onResults(r) {
@@ -100,14 +126,14 @@ export class Tracker {
     if (!lm || lm.length < 400) {
       this.misses++;
       if (this.misses > 4) {
+        if (this.latest) this._say({phase: 'noface'});
         this.latest = null;
-        this.raw = null;
       }
       return;
     }
     this.misses = 0;
     this.frames++;
-    this.lastResultAt = performance.now();
+    const wasLost = !this.latest;
 
     const m = {};
     for (const k in POINTS) {
@@ -123,7 +149,8 @@ export class Tracker {
     }
     if (!m.a || !m.b || !m.ml || !m.mr || !m.forehead || !m.tl || !m.tr) return;
 
-    this.raw = m;
+    if (wasLost) this._say({phase: 'tracking'});
+
     if (!this.latest) {
       this.latest = m;
     } else {
@@ -134,14 +161,18 @@ export class Tracker {
       }
       this.latest = s;
     }
-    if (this.onMetrics) this.onMetrics(this.latest);
   }
 
-  // feed a frame; skips while the previous frame is still being processed
   send(source) {
     if (!this.ready || this.busy) return false;
     this.busy = true;
-    this.fm.send({image: source}).catch(() => { this.busy = false; });
+    try {
+      const p = this.fm.send({image: source});
+      if (p && p.catch) p.catch((e) => { this.busy = false; this.lastError = String(e); });
+    } catch (e) {
+      this.busy = false;
+      this.lastError = String(e);
+    }
     return true;
   }
 }

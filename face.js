@@ -5,7 +5,7 @@
 
 const CDN_VERSION = '0.4.1633559619';
 const SOURCES = [
-  {script: './fm_face_mesh.js', base: './', prefix: 'fm_'},
+  {script: './fm_face_mesh.js?v=20261217a', base: './', prefix: 'fm_'},
   {script: `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
   {script: `https://fastly.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://fastly.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
   {script: `https://unpkg.com/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://unpkg.com/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},

@@ -1,70 +1,92 @@
-// Face tracking wrapper around MediaPipe FaceMesh.
-// The runtime (wasm + model) is loaded on first use from the repo itself when
-// it is there, then from a chain of CDNs. Every step reports its state so the
-// app can show it instead of failing silently.
+// Face tracking with MediaPipe Tasks Vision, CPU delegate.
+// The CPU path is deliberate: it must work on phones where WebGL is
+// unavailable, and it gives the same 478-point face mesh either way.
 
-const CDN_VERSION = '0.4.1633559619';
+const VERSION = '0.10.22-rc.20250304';
+
 const SOURCES = [
-  {script: './fm_face_mesh.js?v=20261217a', base: './', prefix: 'fm_'},
-  {script: `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
-  {script: `https://fastly.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://fastly.jsdelivr.net/npm/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
-  {script: `https://unpkg.com/@mediapipe/face_mesh@${CDN_VERSION}/face_mesh.js`, base: `https://unpkg.com/@mediapipe/face_mesh@${CDN_VERSION}`, prefix: ''},
+  {
+    bundle: './vision_bundle.mjs',
+    wasm: '.',
+    model: './face_landmarker.task',
+    label: 'repo',
+  },
+  {
+    bundle: `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/vision_bundle.mjs`,
+    wasm: `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`,
+    model: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+    label: 'cdn',
+  },
 ];
 
 let chosen = null;
 let loadPromise = null;
 
-function loadScript(src, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
+async function loadBundle(src, timeoutMs) {
+  return await new Promise((resolve, reject) => {
     let done = false;
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
       reject(new Error('timeout'));
     }, timeoutMs);
-    s.src = src;
-    s.async = true;
-    s.onload = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve();
-    };
-    s.onerror = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      reject(new Error('load failed'));
-    };
-    document.head.appendChild(s);
+    import(/* @vite-ignore */ src)
+      .then((m) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(m);
+      })
+      .catch((e) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        reject(e);
+      });
   });
 }
 
-export function ensureFaceMesh(onState) {
-  const say = (s) => { if (onState) onState(s); };
-  if (typeof window.FaceMesh === 'function' && chosen) {
-    return Promise.resolve(chosen);
+export function webglState() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+    return gl ? 'نعم' : 'لا';
+  } catch (e) {
+    return 'لا';
   }
+}
+
+export async function ensureLandmarker(onState) {
+  const say = (s) => { if (onState) onState(s); };
+  if (chosen) return chosen;
   if (loadPromise) return loadPromise;
 
   loadPromise = (async () => {
     const errors = [];
     for (let i = 0; i < SOURCES.length; i++) {
       const src = SOURCES[i];
-      if (i === 0 && !src) continue;
-      say({phase: 'loading', attempt: i + 1, total: SOURCES.length});
+      say({phase: 'loading', attempt: i + 1, total: SOURCES.length, source: src.label});
+      let mod;
       try {
-        await loadScript(src.script, i === 0 ? 6000 : 12000);
+        mod = await loadBundle(src.bundle, i === 0 ? 8000 : 20000);
       } catch (e) {
-        errors.push(`${i === 0 ? 'repo' : 'cdn' + i}: ${e.message}`);
+        errors.push(`${src.label}: ${(e && e.message) || e}`);
         continue;
       }
-      if (typeof window.FaceMesh === 'function') {
-        chosen = src;
-        return src;
+      try {
+        const fileset = await mod.FilesetResolver.forVisionTasks(src.wasm);
+        const lm = await mod.FaceLandmarker.createFromOptions(fileset, {
+          baseOptions: {modelAssetPath: src.model, delegate: 'CPU'},
+          runningMode: 'VIDEO',
+          numFaces: 1,
+          outputFaceBlendshapes: false,
+          outputFacialTransformationMatrixes: false,
+        });
+        chosen = {landmarker: lm, label: src.label};
+        return chosen;
+      } catch (e) {
+        errors.push(`${src.label} model: ${(e && e.message) || e}`);
       }
-      errors.push(`${i === 0 ? 'repo' : 'cdn' + i}: loaded but no FaceMesh`);
     }
     loadPromise = null;
     throw new Error(errors.join(' | '));
@@ -73,20 +95,9 @@ export function ensureFaceMesh(onState) {
 }
 
 const POINTS = {
-  a: 468,      // right iris center (image left)
-  b: 473,      // left iris center (image right)
-  ml: 61,      // mouth corner left
-  mr: 291,     // mouth corner right
-  mt: 0,       // upper lip top
-  mb: 17,      // lower lip bottom
-  nose: 2,     // nose base
-  forehead: 10,
-  tl: 234,     // temple (image left)
-  tr: 454,     // temple (image right)
+  a: 468, b: 473, ml: 61, mr: 291, mt: 0, mb: 17, nose: 2, forehead: 10, tl: 234, tr: 454,
 };
-
 const FALLBACK = {a: [33, 133], b: [362, 263]};
-
 const SMOOTH = 0.55;
 
 export class Tracker {
@@ -97,44 +108,21 @@ export class Tracker {
     this.frames = 0;
     this.misses = 0;
     this.onState = onState || null;
-    this.lastError = null;
+    this.label = '';
+    this.lastTs = -1;
   }
 
   _say(s) { if (this.onState) this.onState(s); }
 
   async init() {
-    const src = await ensureFaceMesh((s) => this._say(s));
-    const fm = new window.FaceMesh({
-      locateFile: (file) => `${src.base}/${src.prefix}${file}`.replace('//', '/').replace('https:/', 'https://'),
-    });
-    fm.setOptions({
-      maxNumFaces: 1,
-      refineLandmarks: true,
-      minDetectionConfidence: 0.4,
-      minTrackingConfidence: 0.4,
-    });
-    fm.onResults((r) => this._onResults(r));
-    await fm.initialize();
-    this.fm = fm;
+    const src = await ensureLandmarker((s) => this._say(s));
+    this.lm = src.landmarker;
+    this.label = src.label;
     this.ready = true;
-    this._say({phase: 'ready'});
+    this._say({phase: 'ready', source: src.label});
   }
 
-  _onResults(r) {
-    this.busy = false;
-    const lm = r.multiFaceLandmarks && r.multiFaceLandmarks[0];
-    if (!lm || lm.length < 400) {
-      this.misses++;
-      if (this.misses > 4) {
-        if (this.latest) this._say({phase: 'noface'});
-        this.latest = null;
-      }
-      return;
-    }
-    this.misses = 0;
-    this.frames++;
-    const wasLost = !this.latest;
-
+  _extract(lm) {
     const m = {};
     for (const k in POINTS) {
       const p = lm[POINTS[k]];
@@ -147,31 +135,48 @@ export class Tracker {
         if (i && j) m[k] = {x: (i.x + j.x) / 2, y: (i.y + j.y) / 2};
       }
     }
-    if (!m.a || !m.b || !m.ml || !m.mr || !m.forehead || !m.tl || !m.tr) return;
-
-    if (wasLost) this._say({phase: 'tracking'});
-
-    if (!this.latest) {
-      this.latest = m;
-    } else {
-      const s = {};
-      for (const k in m) {
-        const o = this.latest[k];
-        s[k] = {x: o.x + (m[k].x - o.x) * SMOOTH, y: o.y + (m[k].y - o.y) * SMOOTH};
-      }
-      this.latest = s;
-    }
+    if (!m.a || !m.b || !m.ml || !m.mr || !m.forehead || !m.tl || !m.tr) return null;
+    return m;
   }
 
-  send(source) {
+  // feed one frame; returns true if the frame was handed to the model
+  send(source, ts) {
     if (!this.ready || this.busy) return false;
     this.busy = true;
     try {
-      const p = this.fm.send({image: source});
-      if (p && p.catch) p.catch((e) => { this.busy = false; this.lastError = String(e); });
+      const t = ts > this.lastTs ? ts : this.lastTs + 1;
+      this.lastTs = t;
+      const res = this.lm.detectForVideo(source, t);
+      const lms = res && res.faceLandmarks;
+      if (!lms || !lms.length) {
+        this.misses++;
+        if (this.misses > 4 && this.latest) {
+          this.latest = null;
+          this._say({phase: 'noface'});
+        }
+      } else {
+        const m = this._extract(lms[0]);
+        if (m) {
+          this.misses = 0;
+          this.frames++;
+          if (!this.latest) {
+            this.latest = m;
+            this._say({phase: 'tracking'});
+          } else {
+            const s = {};
+            for (const k in m) {
+              const o = this.latest[k];
+              s[k] = {x: o.x + (m[k].x - o.x) * SMOOTH, y: o.y + (m[k].y - o.y) * SMOOTH};
+            }
+            this.latest = s;
+          }
+        }
+      }
     } catch (e) {
+      this._say({phase: 'error', error: (e && e.message) || String(e)});
+      this.ready = false;
+    } finally {
       this.busy = false;
-      this.lastError = String(e);
     }
     return true;
   }

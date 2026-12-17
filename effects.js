@@ -177,7 +177,7 @@ function drawRoundGlasses(ctx, f) {
   ctx.restore();
 }
 
-function drawCap(ctx, f) {
+function drawCap(ctx, f, mirror) {
   const fw = f.faceW;
   const cx = (f.tl.x + f.tr.x) / 2;
   const eyeY = (f.a.y + f.b.y) / 2;
@@ -209,11 +209,13 @@ function drawCap(ctx, f) {
 
   // NY mark
   ctx.save();
+  ctx.translate(0, -crownH * 0.46);
+  if (mirror) ctx.scale(-1, 1);
   ctx.fillStyle = '#f3f5fb';
   ctx.font = `700 ${Math.round(fw * 0.30)}px "Arial Black", Arial, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('NY', 0, -crownH * 0.46);
+  ctx.fillText('NY', 0, 0);
   ctx.restore();
 
   // brim
@@ -245,7 +247,7 @@ function drawCap(ctx, f) {
 
 // ---- public -------------------------------------------------------------
 
-export function drawOverlay(ctx, F, effect, W, H) {
+export function drawOverlay(ctx, F, effect, W, H, mirror) {
   if (!F) return;
   const f = faceFrame(F, W, H);
   if (effect === 'aviator') {
@@ -254,6 +256,6 @@ export function drawOverlay(ctx, F, effect, W, H) {
   } else if (effect === 'round') {
     drawRoundGlasses(ctx, f);
   } else if (effect === 'cap') {
-    drawCap(ctx, f);
+    drawCap(ctx, f, mirror);
   }
 }
